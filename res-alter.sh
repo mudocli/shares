@@ -15,7 +15,7 @@
 #
 # 用法:
 #   修改下方变量后:  bash install-res-alert.sh
-#   或用环境变量覆盖: LARK_WEBHOOK='https://...' LARK_SECRET='xxx' bash install-res-alert.sh
+#   或用环境变量覆盖: LARK_WEBHOOK='https://...' LARK_SECRET='xxx' HOST_LABEL='db-future' bash install-res-alert.sh
 #
 # 可重复执行（幂等）。
 #
@@ -24,11 +24,11 @@ set -euo pipefail
 # ============================ 需要修改的变量 ============================
 LARK_WEBHOOK="${LARK_WEBHOOK:-https://open.larksuite.com/open-apis/bot/v2/hook/xxxxxxxx}"
 LARK_SECRET="${LARK_SECRET:-}"            # 机器人开启"签名校验"时填写，否则留空
+HOST_LABEL="${HOST_LABEL:-$(hostname -s 2>/dev/null || uname -n | cut -d. -f1)}"   # 告警中的主机名，默认 hostname -s
 # =======================================================================
 
 # ------------------------------ 可选变量 ------------------------------
 CRON_SCHEDULE="${CRON_SCHEDULE:-*/10 * * * *}"  # 巡检频率（默认每 10 分钟）
-HOST_LABEL="${HOST_LABEL:-}"                     # 告警里显示的主机名，留空用 hostname -s
 SEND_TEST="${SEND_TEST:-1}"                      # 安装完成后发送测试消息: 1=发送 0=不发
 BIN_PATH="${BIN_PATH:-/usr/local/bin/res-alert.sh}"
 CONF_PATH="${CONF_PATH:-/etc/res-alert.conf}"
@@ -48,6 +48,7 @@ if [[ -z $LARK_WEBHOOK || $LARK_WEBHOOK == *xxxxxxxx* ]]; then
   die "请先在脚本顶部填写 LARK_WEBHOOK（或用环境变量传入）"
 fi
 [[ $LARK_WEBHOOK =~ ^https:// ]] || die "LARK_WEBHOOK 应以 https:// 开头: $LARK_WEBHOOK"
+[[ -n $HOST_LABEL ]] || die "HOST_LABEL 为空，且无法从 hostname 获取"
 
 # ------------------------------ 1. 识别系统 ------------------------------
 step "1/7 识别系统"
@@ -444,9 +445,7 @@ TMP_CONF=$(mktemp)
 trap 'rm -f "$TMP_BIN" "$TMP_CONF"' EXIT
 if [[ -f $CONF_PATH ]]; then
   cp -a "$CONF_PATH" "$CONF_PATH.bak.$TS"
-  strip='^(LARK_WEBHOOK|LARK_SECRET)='
-  [[ -n $HOST_LABEL ]] && strip='^(LARK_WEBHOOK|LARK_SECRET|HOST_LABEL)='
-  grep -vE "$strip" "$CONF_PATH" > "$TMP_CONF" || true
+  grep -vE '^(LARK_WEBHOOK|LARK_SECRET|HOST_LABEL)=' "$CONF_PATH" > "$TMP_CONF" || true
   info "已存在，保留其他自定义项（备份: $CONF_PATH.bak.$TS）"
 else
   cat > "$TMP_CONF" <<'CONF_EOF'
@@ -473,11 +472,11 @@ fi
   echo "# ---- 由 install-res-alert.sh 写入 ($TS) ----"
   printf 'LARK_WEBHOOK=%q\n' "$LARK_WEBHOOK"
   printf 'LARK_SECRET=%q\n'  "$LARK_SECRET"
-  [[ -n $HOST_LABEL ]] && printf 'HOST_LABEL=%q\n' "$HOST_LABEL"
+  printf 'HOST_LABEL=%q\n'   "$HOST_LABEL"
 } >> "$TMP_CONF"
 install -m 600 -o root -g root "$TMP_CONF" "$CONF_PATH"
 bash -n "$CONF_PATH" || die "配置文件语法错误: $CONF_PATH"
-info "LARK_WEBHOOK / LARK_SECRET 已写入（权限 600）"
+info "LARK_WEBHOOK / LARK_SECRET / HOST_LABEL=$HOST_LABEL 已写入（权限 600）"
 
 # ------------------------------ 6. 定时任务 ------------------------------
 step "6/7 写入 $CRON_FILE"
